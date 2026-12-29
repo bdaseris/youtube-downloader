@@ -1,0 +1,6 @@
+.env
+downloads/*
+!downloads/.gitkeep
+node_modules/
+dist/
+__pycache__/
