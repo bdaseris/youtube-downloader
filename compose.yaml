@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
   api:
     <<: *backend
-    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000']
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --timeout-graceful-shutdown, '5']
   worker:
     <<: *backend
     command: [python, -m, app.worker]
