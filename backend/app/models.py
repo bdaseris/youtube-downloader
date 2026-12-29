@@ -1,20 +1,57 @@
-from typing import Literal
-from urllib.parse import urlsplit,parse_qs
 import re
-from pydantic import BaseModel,field_validator
+from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlsplit
+
+from pydantic import AfterValidator, BaseModel, Field, field_validator
+
+
+def normalize_url(value: str) -> str:
+    p = urlsplit(value.strip())
+    if p.scheme != 'https' or p.username or p.password or p.port:
+        raise ValueError('URL HTTPS inválida')
+    if p.hostname == 'youtu.be':
+        video_id = p.path.strip('/')
+    elif p.hostname in ('youtube.com', 'www.youtube.com', 'm.youtube.com'):
+        if p.path == '/watch':
+            video_id = parse_qs(p.query).get('v', [''])[0]
+        elif p.path.startswith('/shorts/'):
+            video_id = p.path.removeprefix('/shorts/').strip('/')
+        else:
+            video_id = ''
+    else:
+        raise ValueError('Somente YouTube')
+    if not re.fullmatch('[A-Za-z0-9_-]{11}', video_id):
+        raise ValueError('ID inválido')
+    return 'https://www.youtube.com/watch?v=' + video_id
+
+
+def validate_language(value: str) -> str:
+    # yt-dlp reads --sub-langs as regular expressions and "all" as a keyword,
+    # so only plain language codes are accepted.
+    if value == 'all' or not re.fullmatch('[A-Za-z0-9][A-Za-z0-9-]{1,34}', value):
+        raise ValueError('Idioma de legenda inválido')
+    return value
+
+
+Url = Annotated[str, AfterValidator(normalize_url)]
+Language = Annotated[str, AfterValidator(validate_language)]
+Status = Literal['queued', 'running', 'done', 'error', 'cancelled']
+Format = Literal['mp4', 'webm', 'mp3']
+Sort = Literal['newest', 'oldest', 'title', 'largest', 'longest']
+
+
+class PreviewRequest(BaseModel):
+    url: Url
+
+
 class Request(BaseModel):
-    url:str
-    format:Literal['mp4','webm','mp3']='mp4'
-    quality:Literal[720,1080,2160]=1080
-    authorized:Literal[True]
-    @field_validator('url')
+    url: Url
+    format: Format = 'mp4'
+    quality: Literal[720, 1080, 2160] = 1080
+    subtitles: list[Language] = Field(default_factory=list, max_length=5)
+    authorized: Literal[True]
+
+    @field_validator('subtitles')
     @classmethod
-    def validate_url(cls,v):
-        p=urlsplit(v)
-        if p.scheme!='https' or p.username or p.password or p.port: raise ValueError('URL HTTPS inválida')
-        if p.hostname=='youtu.be': id=p.path.strip('/')
-        elif p.hostname in ('youtube.com','www.youtube.com','m.youtube.com'):
-            id=parse_qs(p.query).get('v',[''])[0] if p.path=='/watch' else p.path.removeprefix('/shorts/') if p.path.startswith('/shorts/') else ''
-        else: raise ValueError('Somente YouTube')
-        if not re.fullmatch('[A-Za-z0-9_-]{11}',id): raise ValueError('ID inválido')
-        return 'https://www.youtube.com/watch?v='+id
+    def unique_subtitles(cls, value):
+        return list(dict.fromkeys(value))
