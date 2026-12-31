@@ -23,9 +23,10 @@ def publish(job):
         pass
 
 
-async def stream():
+async def stream(session_id):
     client = aioredis.Redis.from_url(REDIS_URL, socket_connect_timeout=2)
     pubsub = client.pubsub(ignore_subscribe_messages=True)
+    wanted = str(session_id)
     try:
         await pubsub.subscribe(EVENTS)
         yield 'retry: 3000\n\n: connected\n\n'
@@ -34,13 +35,20 @@ async def stream():
         while True:
             message = await pubsub.get_message(timeout=1)
             if message:
-                yield f"event: job\ndata: {message['data'].decode()}\n\n"
+                payload = json.loads(message['data'])
+                if payload.get('session_id') != wanted:
+                    if loop.time() - last >= HEARTBEAT:
+                        yield ': ping\n\n'
+                        last = loop.time()
+                    continue
+                payload.pop('session_id', None)
+                yield f"event: job\ndata: {json.dumps(payload)}\n\n"
                 last = loop.time()
             elif loop.time() - last >= HEARTBEAT:
                 yield ': ping\n\n'
                 last = loop.time()
     except redis.RedisError:
-        return  # Closing the response makes EventSource reconnect.
+        return
     finally:
         await pubsub.aclose()
         await client.aclose()

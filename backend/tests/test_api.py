@@ -114,5 +114,19 @@ def test_subtitle_download(client, make_job, folder):
 def test_stats(client, make_job, folder):
     finish(make_job(), folder)
     make_job()
-    assert client.get('/api/stats').json() == {
-        'counts': {'queued': 1, 'running': 0, 'done': 1, 'error': 0, 'cancelled': 0}, 'bytes': 10}
+    body = client.get('/api/stats').json()
+    assert body['counts'] == {'queued': 1, 'running': 0, 'done': 1, 'error': 0, 'cancelled': 0, 'expired': 0}
+    assert body['bytes'] == 10
+    assert body['quota']['limit_bytes'] == 53687091200
+    assert body['limits'] == {'session_used': 2, 'session_max': 20, 'session_remaining': 18}
+
+
+def test_sendfile_sets_accel_redirect(client, make_job, folder, monkeypatch):
+    monkeypatch.setattr('app.api.jobs.SENDFILE', True)
+    key = make_job()
+    finish(key, folder)
+    response = client.get(f'/api/jobs/{key}/file')
+    assert response.status_code == 200
+    assert response.headers['x-accel-redirect'] == f'/internal-downloads/{key}/video.mp4'
+    assert response.headers['content-disposition'].startswith('attachment')
+

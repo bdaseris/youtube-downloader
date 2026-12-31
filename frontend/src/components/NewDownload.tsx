@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { create, type Format, type Preview } from '../api';
 import { language } from '../format';
+import { useStats } from '../hooks';
 
 const FORMATS: { value: Format; name: string; hint: string }[] = [
   { value: 'mp4', name: 'MP4', hint: 'vídeo' },
@@ -23,6 +24,8 @@ export default function NewDownload({ url, onUrl, preview }: Props) {
   const [subtitles, setSubtitles] = useState<string[]>([]);
   const [authorized, setAuthorized] = useState(false);
   const client = useQueryClient();
+  const { data: stats } = useStats();
+  const blocked = Boolean(stats?.quota.blocked);
   const add = useMutation({
     mutationFn: create,
     onSuccess: () => {
@@ -105,7 +108,12 @@ export default function NewDownload({ url, onUrl, preview }: Props) {
         Tenho autorização para baixar este conteúdo.
       </label>
       <div className="submit">
-        <button className="primary" disabled={add.isPending}>Adicionar à fila</button>
+        {blocked && (
+          <p className="bad" role="alert">
+            Armazenamento da plataforma cheio. Novos downloads voltam quando houver espaço.
+          </p>
+        )}
+        <button className="primary" disabled={add.isPending || blocked}>Adicionar à fila</button>
         <p role="status" className={add.error ? 'bad' : undefined}>
           {add.error?.message ?? (add.isSuccess ? 'Adicionado à fila.' : '')}
         </p>

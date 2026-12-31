@@ -56,8 +56,10 @@ def summarize(info):
 
 def subtitle_options(info):
     manual = [c for c in (info.get('subtitles') or {}) if c != 'live_chat']
+    manual_families = {c.split('-', 1)[0] for c in manual}
     automatic = [c for c in (info.get('automatic_captions') or {})
-                 if c not in manual and (c.endswith('-orig') or c in AUTO_LANGUAGES)]
+                 if c not in manual and (c.endswith('-orig') or c in AUTO_LANGUAGES)
+                 and not (c in AUTO_LANGUAGES and c.split('-', 1)[0] in manual_families)]
     return ([{'code': c, 'automatic': False} for c in sorted(manual)]
             + [{'code': c, 'automatic': True} for c in sorted(automatic)])
 
