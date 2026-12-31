@@ -168,20 +168,50 @@ def download_media(job, folder, info_path, info):
     return state['file']
 
 
+def subtitle_candidates(language, info):
+    """Try the requested track, then a nearby official caption of the same language."""
+    prefix = language.split('-', 1)[0]
+    available = {**(info.get('automatic_captions') or {}), **(info.get('subtitles') or {})}
+    ordered = [language, f'{prefix}-BR', f'{prefix}-PT', prefix, f'{prefix}-orig']
+    seen = []
+    for code in ordered:
+        if code in available and code not in seen:
+            seen.append(code)
+    return seen or [language]
+
+
+def fetch_subtitle(job, folder, info_path, language, info):
+    key = job['id']
+    for candidate in subtitle_candidates(language, info):
+        for attempt in range(3):
+            try:
+                run(key, subtitle_command(folder, info_path, candidate))
+            except RuntimeError as error:
+                if '429' not in str(error) or attempt == 2:
+                    break
+                time.sleep(1 + attempt)
+                continue
+            source = subtitle_path(folder, candidate)
+            if source.is_file():
+                target = subtitle_path(folder, language)
+                if source != target:
+                    source.replace(target)
+                return True
+            break
+    return False
+
+
 def download_extras(job, folder, info_path):
     """Thumbnail and subtitles are optional: failing never loses the media."""
     key, found = job['id'], []
+    info = json.loads(info_path.read_text())
     try:
         run(key, thumbnail_command(folder, info_path))
     except RuntimeError:
         pass
     for language in job['subtitles_requested']:
         jobs.set_progress(key, 99, f'Baixando legenda {language}')
-        try:
-            run(key, subtitle_command(folder, info_path, language))
-        except RuntimeError:
-            continue
-        if subtitle_path(folder, language).is_file():
+        if fetch_subtitle(job, folder, info_path, language, info):
             found.append(language)
     return (folder / 'thumbnail.jpg').is_file(), found
 

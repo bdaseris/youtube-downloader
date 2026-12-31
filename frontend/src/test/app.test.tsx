@@ -14,7 +14,7 @@ const base: Job = {
   subtitles_requested: ['pt'], speed: null, eta: null, cancel_requested: false,
 };
 let jobs: Job[];
-let requests: { method: string; url: URL; body?: any }[];
+let requests: { method: string; url: URL; body?: any; credentials?: RequestCredentials }[];
 
 beforeEach(() => {
   jobs = [base];
@@ -22,10 +22,15 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (path: string, options: RequestInit = {}) => {
     const url = new URL(path, 'http://localhost');
     const method = options.method ?? 'GET';
-    requests.push({ method, url, body: options.body && JSON.parse(String(options.body)) });
+    requests.push({ method, url, body: options.body && JSON.parse(String(options.body)), credentials: options.credentials });
     const json = (body: unknown, headers = {}) => new Response(JSON.stringify(body), { headers });
     if (url.pathname === '/api/stats')
-      return json({ counts: { queued: 0, running: 0, done: 1, error: 0, cancelled: 0 }, bytes: 4_600_000 });
+      return json({
+        counts: { queued: 0, running: 0, done: 1, error: 0, cancelled: 0, expired: 0 },
+        bytes: 4_600_000,
+        quota: { limit_bytes: 53687091200, used_bytes: 4600000, available_bytes: 53682591200, blocked: false },
+        limits: { session_used: 1, session_max: 20, session_remaining: 19 },
+      });
     if (url.pathname === '/api/preview')
       return json({
         video_id: 'abcdefghijk', title: 'Prévia do vídeo', channel: 'Canal', duration: 65, view_count: 1, upload_date: null,
@@ -49,7 +54,7 @@ const last = (path: string) => requests.filter((r) => r.url.pathname === path).a
 
 test('previews the link and sends the chosen options', async () => {
   const user = open();
-  await user.click(screen.getByLabelText('Link do YouTube'));
+  await user.click(await screen.findByLabelText('Link do YouTube'));
   await user.paste('https://youtu.be/abcdefghijk');
   expect(await screen.findByText('Prévia do vídeo')).toBeTruthy();
   await user.click(screen.getByRole('checkbox', { name: /Português/ }));
@@ -84,7 +89,7 @@ test('cancels a queued download', async () => {
 
 test('sends search and filters to the API', async () => {
   const user = open();
-  await user.type(screen.getByLabelText('Pesquisar'), 'aur');
+  await user.type(await screen.findByLabelText('Pesquisar'), 'aur');
   await user.selectOptions(screen.getByLabelText('Situação'), 'Erro');
   await user.selectOptions(screen.getByLabelText('Período'), 'Últimos 7 dias');
   await waitFor(() => {
@@ -106,4 +111,48 @@ test('plays an item of the library with its details and subtitles', async () => 
   expect(await within(player).findByText('Texto da descrição')).toBeTruthy();
   await user.click(within(player).getByRole('button', { name: 'Fechar' }));
   expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('sends cookies with API calls', async () => {
+  open();
+  await screen.findByText(/guardados/);
+  expect(requests[0].credentials).toBe('include');
+});
+
+test('opens the event stream only after the session cookie exists', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const inner = globalThis.fetch;
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit = {}) => {
+    if (String(path).includes('/api/stats')) await gate;
+    return inner(path, options);
+  });
+  open();
+  expect(FakeEventSource.last).toBeUndefined();
+  expect(requests.filter((r) => r.url.pathname !== '/api/stats')).toHaveLength(0);
+  release();
+  await screen.findByText(/guardados/);
+  expect(FakeEventSource.last.url).toBe('/api/events');
+});
+
+test('shows remaining downloads and blocks when storage is full', async () => {
+  vi.stubGlobal('fetch', async (path: string) => {
+    const url = new URL(path, 'http://localhost');
+    const json = (body: unknown, headers = {}) => new Response(JSON.stringify(body), { headers });
+    if (url.pathname === '/api/stats')
+      return json({
+        counts: { queued: 0, running: 0, done: 0, error: 0, cancelled: 0, expired: 0 },
+        bytes: 0,
+        quota: { limit_bytes: 100, used_bytes: 100, available_bytes: 0, blocked: true },
+        limits: { session_used: 3, session_max: 20, session_remaining: 17 },
+      });
+    if (url.pathname === '/api/jobs') return json([], { 'X-Total-Count': '0' });
+    return json({});
+  });
+  open();
+  expect(await screen.findByText('17 downloads restantes nas próximas 24 horas')).toBeTruthy();
+  expect(screen.getByText('Armazenamento da plataforma cheio. Novos downloads voltam quando houver espaço.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: 'Adicionar à fila' })).toHaveProperty('disabled', true);
 });

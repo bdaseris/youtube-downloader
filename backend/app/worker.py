@@ -3,6 +3,7 @@ import time
 
 from .db import connect
 from .repositories import jobs
+from .services.cleanup import run as cleanup
 from .services.downloader import Cancelled, download
 from .services.queue import wait
 
@@ -27,9 +28,14 @@ def main():
                     continue
                 lock.commit()
                 jobs.recover()
+                cleanup()
+                cleaned = time.monotonic()
                 while True:
                     lock.execute('SELECT 1')
                     lock.commit()
+                    if time.monotonic() - cleaned >= 300:
+                        cleanup()
+                        cleaned = time.monotonic()
                     job = jobs.claim()
                     if job:
                         process(job)

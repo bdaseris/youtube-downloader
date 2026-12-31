@@ -35,7 +35,7 @@ def validate_language(value: str) -> str:
 
 Url = Annotated[str, AfterValidator(normalize_url)]
 Language = Annotated[str, AfterValidator(validate_language)]
-Status = Literal['queued', 'running', 'done', 'error', 'cancelled']
+Status = Literal['queued', 'running', 'done', 'error', 'cancelled', 'expired']
 Format = Literal['mp4', 'webm', 'mp3']
 Sort = Literal['newest', 'oldest', 'title', 'largest', 'longest']
 

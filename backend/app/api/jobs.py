@@ -2,15 +2,16 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from ..config import DOWNLOADS
-from ..models import Format, PreviewRequest, Request, Sort, Status
+from ..config import DOWNLOADS, SENDFILE
+from ..models import Format, PreviewRequest, Request as DownloadRequest, Sort, Status
 from ..repositories import jobs
 from ..services import events, metadata
 from ..services.downloader import subtitle_path
 from ..services.queue import notify
+from ..services.sessions import client_ip
 
 router = APIRouter(prefix='/api')
 
@@ -26,18 +27,19 @@ def preview(req: PreviewRequest):
 
 
 @router.get('/events')
-async def live_events():
-    return StreamingResponse(events.stream(), media_type='text/event-stream',
+async def live_events(request: Request):
+    return StreamingResponse(events.stream(request.state.session['id']), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 
 @router.get('/stats')
-def stats():
-    return jobs.stats()
+def stats(request: Request):
+    return jobs.stats(request.state.session['id'])
 
 
 @router.get('/jobs')
 def listing(
+    request: Request,
     response: Response,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
@@ -49,47 +51,59 @@ def listing(
     subtitles: bool | None = None,
     sort: Sort = 'newest',
 ):
-    items, total = jobs.list_jobs(limit, offset, sort, q=q, status=status, format=format,
+    items, total = jobs.list_jobs(limit, offset, request.state.session['id'], sort, q=q, status=status, format=format,
                                   since=since, until=until, subtitles=subtitles)
     response.headers['X-Total-Count'] = str(total)
     return items
 
 
 @router.post('/jobs', status_code=202)
-def create(req: Request):
+def create(req: DownloadRequest, request: Request):
     try:
-        key = jobs.create(req, metadata.cached(req.url))
+        key = jobs.create(req, metadata.cached(req.url), request.state.session['id'], client_ip(request))
     except ValueError as e:
         raise HTTPException(429, str(e))
+    except OSError as e:
+        raise HTTPException(507, str(e))
     notify()
     return {'id': key}
 
 
 @router.get('/jobs/{key}')
-def detail(key: UUID):
-    job = jobs.get(key)
+def detail(key: UUID, request: Request):
+    job = jobs.get(key, request.state.session['id'])
     if not job:
         raise HTTPException(404, 'Download não encontrado')
     return job
 
 
 @router.post('/jobs/{key}/retry', status_code=202)
-def retry(key: UUID):
-    if not jobs.retry(key):
+def retry(key: UUID, request: Request):
+    session_id = request.state.session['id']
+    if not jobs.get(key, session_id):
+        raise HTTPException(404, 'Download não encontrado')
+    try:
+        retried = jobs.retry(key, session_id)
+    except OSError as e:
+        raise HTTPException(507, str(e))
+    if not retried:
         raise HTTPException(409, 'Só é possível repetir downloads com erro ou cancelados')
     notify()
     return {'id': key}
 
 
 @router.post('/jobs/{key}/cancel', status_code=202)
-def cancel(key: UUID):
-    if not jobs.request_cancel(key):
+def cancel(key: UUID, request: Request):
+    session_id = request.state.session['id']
+    if not jobs.get(key, session_id):
+        raise HTTPException(404, 'Download não encontrado')
+    if not jobs.request_cancel(key, session_id):
         raise HTTPException(409, 'Este download já terminou')
     return {'id': key}
 
 
-def done_job(key):
-    job = jobs.get(key)
+def done_job(key, request: Request):
+    job = jobs.get(key, request.state.session['id'])
     if not job or job['status'] != 'done' or not job['filename']:
         raise HTTPException(404, 'Arquivo não encontrado')
     return job
@@ -104,29 +118,44 @@ def inside(key, name):
     return path
 
 
+def send_file(path, filename, inline=False, media_type=None, cache=None):
+    disposition = 'inline' if inline else 'attachment'
+    headers = {'Content-Disposition': f'{disposition}; filename="{filename}"'}
+    if media_type:
+        headers['Content-Type'] = media_type
+    if cache:
+        headers['Cache-Control'] = cache
+    if SENDFILE:
+        headers['X-Accel-Redirect'] = f'/internal-downloads/{path.parent.name}/{path.name}'
+        return Response(status_code=200, headers=headers, media_type=media_type)
+    return FileResponse(path, filename=filename, content_disposition_type=disposition,
+                        media_type=media_type, headers=headers)
+
+
 @router.get('/jobs/{key}/file')
-def file(key: UUID):
-    path = inside(key, done_job(key)['filename'])
-    return FileResponse(path, filename=path.name)
+def file(key: UUID, request: Request):
+    path = inside(key, done_job(key, request)['filename'])
+    return send_file(path, path.name)
 
 
 @router.get('/jobs/{key}/stream')
-def stream(key: UUID):
-    path = inside(key, done_job(key)['filename'])
-    return FileResponse(path, filename=path.name, content_disposition_type='inline')
+def stream(key: UUID, request: Request):
+    path = inside(key, done_job(key, request)['filename'])
+    return send_file(path, path.name, inline=True)
 
 
 @router.get('/jobs/{key}/thumbnail')
-def thumbnail(key: UUID):
-    done_job(key)
-    return FileResponse(inside(key, 'thumbnail.jpg'), headers={'Cache-Control': 'private, max-age=86400'})
+def thumbnail(key: UUID, request: Request):
+    done_job(key, request)
+    path = inside(key, 'thumbnail.jpg')
+    return send_file(path, path.name, cache='private, max-age=86400')
 
 
 @router.get('/jobs/{key}/subtitles/{language}')
-def subtitle(key: UUID, language: str):
-    job = done_job(key)
+def subtitle(key: UUID, language: str, request: Request):
+    job = done_job(key, request)
     if language not in job['subtitles']:
         raise HTTPException(404, 'Legenda não encontrada')
     path = inside(key, subtitle_path(DOWNLOADS / str(key), language).name)
     name = f"{job['filename'].rsplit('.', 1)[0]}.{language}.vtt"
-    return FileResponse(path, media_type='text/vtt', filename=name)
+    return send_file(path, name, media_type='text/vtt')

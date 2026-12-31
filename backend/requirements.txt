@@ -3,3 +3,5 @@ uvicorn>=0.34,<1
 psycopg[binary]>=3.2,<4
 redis>=5,<7
 yt-dlp[default]
+# yt-dlp 2026.12.12 accepts curl-cffi 0.10 through 0.17 for YouTube impersonation.
+curl-cffi>=0.10,<0.18

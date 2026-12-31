@@ -16,6 +16,13 @@ import pytest
 os.environ['DATABASE_URL'] = os.environ.get('TEST_DATABASE_URL', 'postgresql://vault:vault@127.0.0.1:5432/vault_test')
 os.environ['REDIS_URL'] = os.environ.get('TEST_REDIS_URL', 'redis://127.0.0.1:6379/15')
 os.environ['DOWNLOADS_DIR'] = tempfile.mkdtemp(prefix='vault-test-')
+os.environ['COOKIE_SECURE'] = 'false'
+os.environ['TRUST_PROXY'] = 'false'
+os.environ['SENDFILE'] = 'false'
+os.environ.setdefault('STORAGE_QUOTA_BYTES', '53687091200')
+os.environ.setdefault('MIN_FREE_BYTES', '1073741824')
+os.environ.setdefault('DEFAULT_RESERVE_BYTES', '1073741824')
+
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -26,6 +33,7 @@ from app.main import app  # noqa: E402
 from app.models import Request  # noqa: E402
 from app.repositories import jobs  # noqa: E402
 from app.services import metadata  # noqa: E402
+from app.services.sessions import issue  # noqa: E402
 
 VIDEO_URL = 'https://www.youtube.com/watch?v=abcdefghijk'
 
@@ -33,7 +41,7 @@ VIDEO_URL = 'https://www.youtube.com/watch?v=abcdefghijk'
 @pytest.fixture(autouse=True)
 def clean():
     with connect() as c:
-        c.execute('TRUNCATE downloads')
+        c.execute('TRUNCATE downloads, sessions CASCADE')
     metadata._cache.clear()
     yield
     for child in DOWNLOADS.iterdir():
@@ -41,15 +49,23 @@ def clean():
 
 
 @pytest.fixture
-def client():
-    return TestClient(app)
+def owner():
+    token, row = issue()
+    return {'token': token, 'session': row}
 
 
 @pytest.fixture
-def make_job():
+def client(owner):
+    test_client = TestClient(app)
+    test_client.cookies.set('vault_session', owner['token'], domain='testserver.local', path='/')
+    return test_client
+
+
+@pytest.fixture
+def make_job(owner):
     def make(video='abcdefghijk', metadata=None, **options):
         request = Request(url=f'https://youtu.be/{video}', authorized=True, **options)
-        return jobs.create(request, metadata)
+        return jobs.create(request, metadata, owner['session']['id'], '127.0.0.1')
     return make
 
 

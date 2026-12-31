@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import threading
 import time
 
@@ -29,6 +30,37 @@ def test_video_download(make_job, ytdlp, folder):
     assert job['message'] == 'Concluído, sem a legenda en'
     assert job['has_thumbnail']
     assert {p.name for p in folder(key).iterdir()} == {job['filename'], 'thumbnail.jpg', 'subtitle.pt.vtt'}
+
+
+def test_falls_back_when_requested_subtitle_fails(make_job, ytdlp, folder, media, tmp_path):
+    info = {
+        **media,
+        'subtitles': {
+            'pt-BR': [{'url': media['subtitles']['pt'][0]['url'], 'ext': 'vtt'}],
+        },
+        'automatic_captions': {
+            'pt': [{'url': media['automatic_captions']['zu'][0]['url'], 'ext': 'vtt'}],
+        },
+    }
+    fixture = tmp_path / 'fallback-info.json'
+    fixture.write_text(json.dumps(info))
+    ytdlp['script'].write_text(f"""#!{sys.executable}
+import os, sys
+if '-J' in sys.argv:
+    print(open({str(fixture)!r}).read())
+    raise SystemExit(0)
+if '--sub-langs' in sys.argv and sys.argv[sys.argv.index('--sub-langs') + 1] == 'pt':
+    print('ERROR: Unable to download video subtitles for \\'pt\\': HTTP Error 429: Too Many Requests', file=sys.stderr)
+    raise SystemExit(1)
+os.execv(sys.executable, [sys.executable, '-m', 'yt_dlp', *sys.argv[1:]])
+""")
+    key = make_job(subtitles=['pt'])
+    process(jobs.claim())
+    job = jobs.get(key)
+    assert job['status'] == 'done', job['message']
+    assert job['subtitles'] == ['pt']
+    assert job['message'] == 'Concluído'
+    assert (folder(key) / 'subtitle.pt.vtt').is_file()
 
 
 def test_mp3_download(make_job, ytdlp, folder):

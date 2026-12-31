@@ -1,4 +1,4 @@
-export type Status = 'queued' | 'running' | 'done' | 'error' | 'cancelled';
+export type Status = 'queued' | 'running' | 'done' | 'error' | 'cancelled' | 'expired';
 export type Format = 'mp4' | 'webm' | 'mp3';
 export type Sort = 'newest' | 'oldest' | 'title' | 'largest' | 'longest';
 
@@ -45,7 +45,12 @@ export type Preview = {
 };
 
 export type Input = { url: string; format: Format; quality: number; subtitles: string[]; authorized: boolean };
-export type Stats = { counts: Record<Status, number>; bytes: number };
+export type Stats = {
+  counts: Record<Status, number>;
+  bytes: number;
+  quota: { limit_bytes: number; used_bytes: number; available_bytes: number; blocked: boolean };
+  limits: { session_used: number; session_max: number; session_remaining: number };
+};
 export type Query = {
   q?: string;
   status?: Status[];
@@ -60,7 +65,7 @@ export type Query = {
 export type Page = { items: Job[]; total: number };
 
 async function send(path: string, options?: RequestInit): Promise<Response> {
-  const response = await fetch(path, options);
+  const response = await fetch(path, { credentials: 'include', ...options });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(typeof body.detail === 'string' ? body.detail : 'Solicitação inválida ou API indisponível');

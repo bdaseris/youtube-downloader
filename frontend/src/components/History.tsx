@@ -11,6 +11,7 @@ const STATUS: Record<Status, string> = {
   done: 'Concluído',
   error: 'Erro',
   cancelled: 'Cancelado',
+  expired: 'Expirado',
 };
 const SIZE = 25;
 type Period = 'any' | 'today' | 'week' | 'month' | 'custom';
