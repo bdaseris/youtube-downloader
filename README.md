@@ -1,46 +1,139 @@
-# youtube-downloader
-React + Vite + TypeScript + TanStack Query, FastAPI, worker Python, PostgreSQL, Redis, Nginx. Uso local autorizado.
+# Vyora YTD
 
-## Instalação WSL2
-Extraia no filesystem Linux, por exemplo ~/projects/youtube-downloader. Execute:
+Vyora YTD is a self-hosted YouTube downloader. Paste a link, preview the video, choose format and subtitles, and keep the files in a private session library.
+
+Stack: React, Vite, TypeScript, TanStack Query, FastAPI, a Python worker, PostgreSQL, Redis, and Nginx.
+
+The web UI is in Portuguese. This README is the English operations guide.
+
+## Local install on WSL2
+
+Extract the repository on the Linux filesystem, for example `~/projects/vyora-ytd`.
+
 ```bash
 cp .env.example .env
-# Edite .env: senha aleatória alfanumérica (sem caracteres reservados de URL)
+# Edit .env: set a random alphanumeric password with no URL reserved characters
 mkdir -p downloads
 sudo chown 1000:1000 downloads
 docker compose up -d --build
 ```
-Abra http://localhost:8080. API Swagger: http://localhost:8080/docs. Logs: `docker compose logs -f worker api`. A pasta downloads é persistente e acessível pelo Explorer via \wsl.localhost. Se usar /mnt/c, ajuste permissões conforme necessário.
 
-## Recursos
-- **Prévia:** ao colar um link, a página mostra imagem, título, canal, duração e legendas disponíveis.
-- **Legendas:** até 5 idiomas por download, em `.vtt`. Legendas automáticas aparecem no idioma original e em português, inglês, espanhol e francês. Se uma legenda falhar, o vídeo é entregue mesmo assim.
-- **Cancelamento:** vale para downloads na fila e em andamento. Os arquivos parciais são apagados.
-- **Pesquisa e filtros:** título, canal ou link, situação, formato, período e ordem.
-- **Biblioteca:** reproduz vídeos e áudios no navegador, com legendas e metadados.
-- **Atualização ao vivo:** Server-Sent Events em `/api/events`. Se a conexão cair, a página volta a consultar a API a cada 2 segundos.
+Open http://localhost:8080. Swagger: http://localhost:8080/docs. Logs: `docker compose logs -f worker api`. The `downloads` folder is persistent. From Windows Explorer, use `\\wsl.localhost`. If the repository lives on `/mnt/c`, adjust permissions as needed.
 
-Antes do fim do download, as imagens vêm de `i.ytimg.com`, direto para o navegador. Depois, a cópia local é usada.
+## Features
 
-## Confiabilidade
-Postgres é a fonte de verdade da fila, do histórico, das sessões e das cotas. Cada visitante recebe o cookie `vault_session` (HttpOnly, sem login) e só vê os próprios downloads. O UUID do job não abre o arquivo de outra sessão. Limite: 20 downloads por sessão e 40 por IP a cada 24 horas. Os arquivos ficam em downloads/<uuid> por 7 dias; o worker apaga o que venceu e libera a cota `STORAGE_QUOTA_BYTES` (padrão 50 GiB). Sem espaço, novos downloads recebem HTTP 507.
+- **Preview:** pasting a link shows thumbnail, title, channel, duration, and available subtitles.
+- **Subtitles:** up to 5 languages per download, saved as `.vtt`. Automatic captions appear in the original language and in Portuguese, English, Spanish, and French. If a subtitle fails, the video is still delivered.
+- **Cancel:** works for queued and running jobs. Partial files are deleted.
+- **Search and filters:** title, channel or link, status, format, period, and sort order.
+- **Library:** plays video and audio in the browser, with subtitles and metadata. Switch between grid and list, select one or more items, download one file or a ZIP, and remove the selection after confirmation.
+- **Live updates:** Server-Sent Events at `/api/events`. If the connection drops, the page polls the API every 2 seconds.
 
-Redis usa lista persistente AOF para notificações de trabalho; se a notificação falhar ou for consumida antes do processamento, o worker consulta Postgres novamente em até aproximadamente 5 segundos quando ocioso. Não há dual-write crítico. Claim transacional com SKIP LOCKED. Um worker por instalação, protegido por advisory lock de sessão; ao reiniciar, trabalhos interrompidos são reenfileirados até 3 tentativas. Não é garantia exactly-once: em falhas pode haver reexecução. Não escale horizontalmente esta versão. Um processo yt-dlp por vez. Histórico paginado e retry manual de erros e cancelados. O progresso soma vídeo e áudio, conforme o tamanho de cada um.
+Before a download finishes, thumbnails come from `i.ytimg.com` in the browser. After that, the local copy is used.
 
-## Operação
-`docker compose down` preserva volumes; NÃO use `down -v` se quiser manter histórico. Atualização: `docker compose build --pull --no-cache && docker compose up -d`. Backup: `docker compose exec -T postgres pg_dump -U vault -d vault > vault.sql` e copie downloads separadamente. Para backup consistente, pare o worker primeiro. O frontend tem lockfile; o backend ainda não. Fixe versões e digests para produção. Em produção use HTTPS, `COOKIE_SECURE=true`, `TRUST_PROXY=true` e `SENDFILE=true`. O Nginx confia em `X-Forwarded-For` só quando o pedido vem de um hop privado (Traefik na rede Docker) e depois grava o IP resolvido de novo para a API. O Traefik precisa sobrescrever `X-Forwarded-For` com o IP real do visitante. Não publique a porta do Nginx na internet; no Compose local ela fica em `127.0.0.1:8080`. Redis e Postgres não publicam portas. Use somente conteúdos autorizados e respeite os termos da plataforma.
+## Architecture
 
-## Testes
-O backend precisa de ffmpeg, PostgreSQL e Redis. Os testes apagam a tabela `downloads`, por isso usam `TEST_DATABASE_URL` e nunca o banco da aplicação.
+```mermaid
+flowchart LR
+  Browser["Browser"] -->|"cookie vault_session"| Nginx["Nginx web"]
+  Nginx -->|"/api"| API["FastAPI"]
+  Nginx -->|"X-Accel-Redirect"| Disk["downloads volume"]
+  API --> Postgres["PostgreSQL"]
+  API --> Redis["Redis"]
+  API --> Disk
+  Worker["yt-dlp worker"] --> Postgres
+  Worker --> Redis
+  Worker --> Disk
+```
+
+Nginx serves the UI, proxies `/api`, and delivers authorized files. PostgreSQL stores sessions, jobs, quotas, and history. Redis carries wakeup notices and live events. Media bytes stay on disk.
+
+## Download flow
+
+```mermaid
+flowchart TD
+  Paste["Paste a YouTube link"] --> Preview["POST /api/preview"]
+  Preview --> Choose["Choose format, quality, and subtitles"]
+  Choose --> Queue["POST /api/jobs"]
+  Queue --> Worker["Worker downloads with yt-dlp"]
+  Worker --> Subs["Save requested .vtt files"]
+  Subs --> Done["Job marked done"]
+  Done --> Library["File appears in the session library"]
+```
+
+A failed subtitle does not fail the video. Cancel deletes partial files. Retry requeues an error or cancelled job.
+
+## Session, privacy, quotas, and expiry
+
+```mermaid
+flowchart TD
+  Visit["Request to /api"] --> Cookie{"Valid vault_session?"}
+  Cookie -->|No| Create["Create anonymous session"]
+  Cookie -->|Yes| Renew["Renew the 7-day cookie"]
+  Create --> Private["Jobs and files stay private to that session"]
+  Renew --> Private
+  Private --> Limits{"Under 20 per session and 40 per IP in 24 h?"}
+  Limits -->|No| Reject["Refuse the new download"]
+  Limits -->|Yes| Quota{"Storage quota available?"}
+  Quota -->|No| Full["HTTP 507"]
+  Quota -->|Yes| Store["Keep files for 7 days"]
+  Store --> Cleanup["Worker deletes expired folders and frees quota"]
+```
+
+There is no login. Each visitor receives the HttpOnly cookie `vault_session` and only sees their own downloads. A job UUID does not open another session's file. Default quota: 50 GiB (`STORAGE_QUOTA_BYTES=53687091200`). When the platform is full, new downloads receive HTTP 507.
+
+## Reliability
+
+PostgreSQL is the source of truth for the queue, history, sessions, and quotas. Redis uses a persistent AOF list for work notices. If a notice is lost or consumed too early, the idle worker polls PostgreSQL again within about 5 seconds. Job claim is transactional with `SKIP LOCKED`. One worker per installation holds a session advisory lock. Interrupted jobs are requeued up to 3 attempts. Delivery is not exactly-once. Do not scale this version horizontally. One yt-dlp process runs at a time. History is paginated. Progress sums video and audio sizes.
+
+## Coolify deploy
+
+Production uses `deploy/docker-compose.yml`, not the local `compose.yaml`.
+
+```mermaid
+flowchart TD
+  Repo["GitHub brunorafaeI/vyora-ytd main"] --> Coolify["Coolify app ytd"]
+  Coolify --> Compose["deploy/docker-compose.yml"]
+  Compose --> Web["web expose 80"]
+  Compose --> API["api"]
+  Compose --> Worker["worker"]
+  Compose --> Migrate["migrate"]
+  Compose --> Postgres["postgres volume"]
+  Compose --> Redis["redis volume"]
+  Compose --> Disk["downloads volume"]
+  Web --> Domain["https://ytd.umbrsoft.com"]
+```
+
+Coolify settings, same pattern as Vyora Meet:
+
+- Build pack: Docker Compose
+- Base directory: `/deploy`
+- Compose file: `/docker-compose.yml`
+- Domain on `web` only: `https://ytd.umbrsoft.com`
+- Required secret: `POSTGRES_PASSWORD`
+
+Production flags in that Compose file: `COOKIE_SECURE=true`, `TRUST_PROXY=true`, `SENDFILE=true`. Do not publish Postgres, Redis, or the web port on the host. Traefik must overwrite `X-Forwarded-For` with the visitor IP. Nginx trusts that header only from private Docker hops.
+
+The Coolify application is created only after `brunorafaeI/vyora-ytd` exists and is granted to the Coolify GitHub App. The first deploy is a separate step.
+
+## Operations
+
+`docker compose down` keeps volumes. Do not use `down -v` if history must stay. Update: `docker compose build --pull --no-cache && docker compose up -d`. Backup: `docker compose exec -T postgres pg_dump -U vault -d vault > vault.sql`, and copy `downloads` separately. Stop the worker first for a consistent backup. The frontend has a lockfile; the backend does not. Pin versions and digests for production. Use only authorized content and follow the platform terms.
+
+Production on Coolify uses the named volumes `vyora_ytd_pg`, `vyora_ytd_redis`, and `vyora_ytd_downloads`. Media is not stored in a host `downloads` folder. Update through Coolify. Backup must dump Postgres and copy the downloads volume. Stop the worker first for a consistent backup.
+
+## Tests
+
+The backend needs ffmpeg, PostgreSQL, and Redis. Tests wipe the `downloads` table, so they use `TEST_DATABASE_URL` and never the application database.
+
 ```bash
 cd backend && pip install -r requirements-dev.txt
 TEST_DATABASE_URL=postgresql://vault:vault@127.0.0.1:5432/vault_test TEST_REDIS_URL=redis://127.0.0.1:6379/15 python -m pytest
 cd ../frontend && npm ci && npm test
 ```
-O GitHub Actions roda os dois conjuntos em cada pull request.
 
-## Atualização da v2 (Video Vault)
-A migration `002_evolutions.sql` roda sozinha e mantém o histórico. O banco e o usuário continuam com o nome `vault`. O Docker Compose nomeia os volumes pela pasta do projeto: se você renomear a pasta, defina `COMPOSE_PROJECT_NAME` no `.env` com o nome antigo para continuar usando os mesmos dados.
+GitHub Actions runs both suites on every pull request.
 
-## Migração v1
-Preserve a pasta antiga downloads separadamente; v1 não tinha histórico persistente. Não há importação automática de arquivos antigos. Esta versão é uma instalação nova.
+## Data names
+
+The database and user stay `vault`. Compose names volumes after the project folder. If you rename the folder, set `COMPOSE_PROJECT_NAME` in `.env` to the old name to keep the same data. There is no automatic import from the first version, which had no persistent history.

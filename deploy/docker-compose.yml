@@ -1,0 +1,108 @@
+# Production stack for Coolify. Build context is the repository root.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: vault
+      POSTGRES_USER: vault
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - vyora_ytd_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U vault -d vault']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes:
+      - vyora_ytd_redis:/data
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://vault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/vault
+    command: [python, -m, app.migrate]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://vault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/vault
+      REDIS_URL: redis://redis:6379/0
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      SENDFILE: ${SENDFILE:-true}
+      STORAGE_QUOTA_BYTES: ${STORAGE_QUOTA_BYTES:-53687091200}
+      MIN_FREE_BYTES: ${MIN_FREE_BYTES:-1073741824}
+      DEFAULT_RESERVE_BYTES: ${DEFAULT_RESERVE_BYTES:-1073741824}
+    volumes:
+      - vyora_ytd_downloads:/downloads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, '8000', --timeout-graceful-shutdown, '5']
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ..
+      dockerfile: backend/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://vault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/vault
+      REDIS_URL: redis://redis:6379/0
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: ${TRUST_PROXY:-true}
+      SENDFILE: ${SENDFILE:-true}
+      STORAGE_QUOTA_BYTES: ${STORAGE_QUOTA_BYTES:-53687091200}
+      MIN_FREE_BYTES: ${MIN_FREE_BYTES:-1073741824}
+      DEFAULT_RESERVE_BYTES: ${DEFAULT_RESERVE_BYTES:-1073741824}
+    volumes:
+      - vyora_ytd_downloads:/downloads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    command: [python, -m, app.worker]
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ..
+      dockerfile: frontend/Dockerfile
+    expose:
+      - "80"
+    depends_on:
+      - api
+    volumes:
+      - vyora_ytd_downloads:/downloads:ro
+    restart: unless-stopped
+
+volumes:
+  vyora_ytd_pg:
+  vyora_ytd_redis:
+  vyora_ytd_downloads:

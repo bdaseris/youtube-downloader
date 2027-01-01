@@ -13,7 +13,7 @@ function Header({ view, live }: { view: string; live: boolean }) {
     <header className="top">
       <a className="brand" href="#downloads">
         <img src="/favicon.svg" alt="" width="34" height="34" />
-        youtube-downloader
+        Vyora YTD
       </a>
       <nav aria-label="Principal">
         <a href="#downloads" aria-current={view === 'downloads' ? 'page' : undefined}>Downloads</a>

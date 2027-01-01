@@ -4,7 +4,7 @@ from .config import SESSION_COOKIE
 from .db import connect
 from .services.sessions import resolve, set_cookie
 
-app = FastAPI(title='youtube-downloader API')
+app = FastAPI(title='Vyora YTD API')
 app.include_router(router)
 
 

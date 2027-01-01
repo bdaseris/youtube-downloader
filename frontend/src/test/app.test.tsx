@@ -398,3 +398,8 @@ test('shows remaining downloads and blocks when storage is full', async () => {
   expect(screen.getByText('Armazenamento da plataforma cheio. Novos downloads voltam quando houver espaço.')).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Adicionar à fila' })).toHaveProperty('disabled', true);
 });
+
+test('shows the Vyora YTD name in the header', async () => {
+  open();
+  expect(await screen.findByRole('link', { name: 'Vyora YTD' })).toBeTruthy();
+});

@@ -130,3 +130,8 @@ def test_sendfile_sets_accel_redirect(client, make_job, folder, monkeypatch):
     assert response.headers['x-accel-redirect'] == f'/internal-downloads/{key}/video.mp4'
     assert response.headers['content-disposition'].startswith('attachment')
 
+
+def test_api_title_is_vyora_ytd():
+    from app.main import app
+    assert app.title == 'Vyora YTD API'
+
