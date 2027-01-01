@@ -18,7 +18,7 @@ sudo chown 1000:1000 downloads
 docker compose up -d --build
 ```
 
-Open http://localhost:8080. Swagger: http://localhost:8080/docs. Logs: `docker compose logs -f worker api`. The `downloads` folder is persistent. From Windows Explorer, use `\\wsl.localhost`. If the repository lives on `/mnt/c`, adjust permissions as needed.
+Open http://localhost:8080. API docs: http://localhost:8080/api/docs. Logs: `docker compose logs -f worker api`. The `downloads` folder is persistent. From Windows Explorer, use `\\wsl.localhost`. If the repository lives on `/mnt/c`, adjust permissions as needed.
 
 ## Features
 

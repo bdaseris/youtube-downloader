@@ -135,3 +135,25 @@ def test_api_title_is_vyora_ytd():
     from app.main import app
     assert app.title == 'Vyora YTD API'
 
+
+def test_scalar_docs_are_served_under_api(client):
+    docs = client.get('/api/docs')
+    assert docs.status_code == 200
+    assert 'text/html' in docs.headers['content-type']
+    assert 'scalar' in docs.text.lower()
+    assert 'swagger-ui' not in docs.text.lower()
+
+    schema = client.get('/api/openapi.json')
+    assert schema.status_code == 200
+    assert schema.json()['info']['title'] == 'Vyora YTD API'
+
+    old_docs = client.get('/docs', follow_redirects=False)
+    assert old_docs.status_code in {307, 308}
+    assert old_docs.headers['location'] == '/api/docs'
+
+    old_schema = client.get('/openapi.json', follow_redirects=False)
+    assert old_schema.status_code in {307, 308}
+    assert old_schema.headers['location'] == '/api/openapi.json'
+
+    assert client.get('/redoc').status_code == 404
+
