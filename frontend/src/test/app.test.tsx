@@ -149,7 +149,8 @@ test('switches the library between grid and list', async () => {
   expect(screen.getByRole('checkbox', { name: /Selecionar Aurora/ })).toBeTruthy();
   expect(localStorage.getItem('library-view')).toBe('list');
   await user.click(screen.getByRole('button', { name: 'Grade' }));
-  expect(screen.queryByRole('checkbox', { name: /Selecionar Aurora/ })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Grade' }).getAttribute('aria-pressed')).toBe('true');
+  expect(localStorage.getItem('library-view')).toBe('grid');
 });
 
 test('sends cookies with API calls', async () => {
@@ -181,18 +182,56 @@ test('selects library items and shows count and total size', async () => {
   jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
   const user = open();
   await screen.findByRole('button', { name: /Aurora/ });
-  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-  await user.click(screen.getByRole('button', { name: /Aurora/ }));
-  expect(screen.getByRole('button', { name: /Aurora/ }).getAttribute('aria-pressed')).toBe('true');
+  await user.click(screen.getByRole('checkbox', { name: 'Selecionar Aurora' }));
+  expect(screen.getByRole('checkbox', { name: 'Selecionar Aurora' })).toHaveProperty('checked', true);
   expect(screen.getByText('1 selecionado')).toBeTruthy();
   expect(screen.getByText('4,6 MB')).toBeTruthy();
   expect(screen.queryByRole('dialog')).toBeNull();
-  await user.click(screen.getByRole('button', { name: /Cometa/ }));
+  await user.click(screen.getByText('Cometa'));
   expect(screen.getByText('2 selecionados')).toBeTruthy();
   expect(screen.getByText('5,6 MB')).toBeTruthy();
-  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  await user.click(screen.getByText('Aurora'));
   expect(screen.getByText('1 selecionado')).toBeTruthy();
   expect(screen.getByText('1 MB')).toBeTruthy();
+});
+
+test.each(['Grade', 'Lista'])('in %s, the play button plays without touching the selection', async (mode) => {
+  location.hash = '#biblioteca';
+  const user = open();
+  const play = await screen.findByRole('button', { name: 'Assistir Aurora' });
+  await user.click(screen.getByRole('button', { name: mode }));
+  await user.click(screen.getByText('Aurora'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+  await user.click(play.isConnected ? play : screen.getByRole('button', { name: 'Assistir Aurora' }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+  await user.keyboard('{Escape}');
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+});
+
+test('the master checkbox reflects the selection, and Escape or a second click clears it', async () => {
+  location.hash = '#biblioteca';
+  jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  const master = screen.getByRole<HTMLInputElement>('checkbox', { name: 'Selecionar todos' });
+  const aurora = () => screen.getByRole('checkbox', { name: 'Selecionar Aurora' });
+  await user.click(aurora());
+  expect([master.checked, master.indeterminate]).toEqual([false, true]);
+  await user.click(master);
+  expect(await screen.findByText('2 selecionados')).toBeTruthy();
+  expect([master.checked, master.indeterminate]).toEqual([true, false]);
+  await user.click(master);
+  expect(screen.queryByText(/selecionado/)).toBeNull();
+  await user.click(aurora());
+  await user.keyboard('{Escape}');
+  expect(screen.queryByText(/selecionado/)).toBeNull();
+  await user.click(aurora());
+  await user.click(screen.getByRole('button', { name: 'Limpar seleção' }));
+  expect(screen.queryByText(/selecionado/)).toBeNull();
+  expect(document.activeElement).toBe(master);
+  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
 });
 
 test('list checkbox selects without opening the player', async () => {
@@ -202,7 +241,7 @@ test('list checkbox selects without opening the player', async () => {
   await user.click(screen.getByRole('button', { name: 'Lista' }));
   await user.click(screen.getByRole('checkbox', { name: /Selecionar Aurora/ }));
   expect(screen.getByText('1 selecionado')).toBeTruthy();
-  expect(within(screen.getByText('1 selecionado').closest('.selection-bar')!).getByText('4,6 MB')).toBeTruthy();
+  expect(within(screen.getByText('1 selecionado').closest('.library-tools')!).getByText('4,6 MB')).toBeTruthy();
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
@@ -221,8 +260,7 @@ test('select all uses filtered ids and download asks for a zip', async () => {
   await waitFor(() => {
     expect(requests.some((r) => r.url.pathname === '/api/jobs' && r.url.searchParams.get('q') === 'Canal')).toBe(true);
   });
-  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Selecionar todos' }));
   await waitFor(() => {
     const ids = last('/api/jobs/ids');
     expect(ids.url.searchParams.get('q')).toBe('Canal');
@@ -246,8 +284,7 @@ test('downloads a single selected file', async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
   const user = open();
   await screen.findByRole('button', { name: /Aurora/ });
-  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  await user.click(screen.getByRole('checkbox', { name: 'Selecionar Aurora' }));
   await user.click(screen.getByRole('button', { name: 'Baixar' }));
   expect(click).toHaveBeenCalled();
   expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/archive')).toBe(false);
@@ -260,8 +297,7 @@ test('asks before removing the selection', async () => {
   const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
   try {
     await screen.findByRole('button', { name: /Aurora/ });
-    await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-    await user.click(screen.getByRole('button', { name: /Aurora/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Aurora' }));
     await user.click(screen.getByRole('button', { name: 'Remover' }));
     expect(window.confirm).toHaveBeenCalledWith('Remover 1 vídeo (4,6 MB)? Essa ação não tem volta.');
     await waitFor(() => {
@@ -278,10 +314,9 @@ test('select all uses the live search instead of the previous query', async () =
   jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
   const user = open();
   await screen.findByRole('button', { name: /Aurora/ });
-  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
   await user.click(screen.getByLabelText('Pesquisar'));
   await user.paste('Cometa');
-  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Selecionar todos' }));
   await waitFor(() => {
     expect(last('/api/jobs/ids').url.searchParams.get('q')).toBe('Cometa');
   });
@@ -304,8 +339,7 @@ test('drops a late select-all after the filter changes', async () => {
   });
   const user = open();
   await screen.findByRole('button', { name: /Aurora/ });
-  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await user.click(screen.getByRole('checkbox', { name: 'Selecionar todos' }));
   await user.selectOptions(screen.getByLabelText('Ordem'), 'Título');
   expect(screen.queryByText(/selecionado/)).toBeNull();
   release();
@@ -332,8 +366,7 @@ test('returns to the previous page after deleting the last items on a later page
     expect(await screen.findByRole('button', { name: /Item 1(?!\d)/ })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Próxima' }));
     expect(await screen.findByRole('button', { name: /Item 25/ })).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Selecionar' }));
-    await user.click(screen.getByRole('button', { name: /Item 25/ }));
+    await user.click(screen.getByRole('checkbox', { name: 'Selecionar Item 25' }));
     await user.click(screen.getByRole('button', { name: 'Remover' }));
     await waitFor(() => {
       expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/delete')).toBe(true);

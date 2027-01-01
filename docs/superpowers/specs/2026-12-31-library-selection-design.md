@@ -9,16 +9,18 @@ Melhorar a Biblioteca para o usuário alternar entre grade e lista, selecionar u
 
 ## Decisões fechadas
 
+> Revisão de 2027-01-01: o modo **Selecionar** e a barra que surgia acima da lista foram substituídos por uma barra única de altura fixa, seleção com um clique no item e um botão de reprodução sobre a miniatura. Os itens abaixo já refletem isso.
+
 - A Biblioteca já é uma grade de cards. Essa grade permanece o modo padrão.
-- Dois botões, Grade e Lista, alternam o modo. A escolha fica no `localStorage`.
-- O checkbox aparece só no modo lista.
-- No modo grade, um botão **Selecionar** entra no modo de seleção. Aí o clique no card marca ou desmarca. O card selecionado ganha borda. Fora desse modo, o clique no card continua abrindo o player.
-- No modo lista, o checkbox marca ou desmarca o item. O clique no restante da linha abre o player, salvo quando o modo de seleção estiver ativo.
+- Dois botões com ícone, Grade e Lista, à direita da barra, alternam o modo. A escolha fica no `localStorage`.
+- Na grade e na lista, o clique em qualquer parte do item marca ou desmarca.
+- O player abre pelo botão de reprodução no centro da miniatura, que aparece ao passar o mouse ou com foco do teclado. Em telas de toque ele fica sempre visível. Assistir não altera a seleção.
+- Na lista, o checkbox fica sempre visível. Na grade, a marca aparece só nos itens selecionados.
 - **Selecionar todos** marca todos os itens que batem com a pesquisa e os filtros atuais, inclusive os de outras páginas.
-- Com um ou mais itens marcados, uma barra mostra a quantidade de itens selecionados e o tamanho total dos arquivos, além de Selecionar todos, Baixar e Remover. Esses dois números atualizam na hora a cada marca ou desmarca.
+- Com um ou mais itens marcados, a barra mostra a quantidade de itens selecionados e o tamanho total dos arquivos, além de Baixar, Remover e Limpar seleção. A altura da barra não muda, então a lista não se desloca. Esses dois números atualizam na hora a cada marca ou desmarca.
 - Baixar: um vídeo sai como o arquivo original; vários saem num único ZIP.
 - Remover: pede confirmação, apaga pasta e registro, libera a cota e tira o item da biblioteca.
-- Sair do modo de seleção limpa a seleção.
+- Esc, Limpar seleção ou desmarcar Selecionar todos limpam a seleção.
 - Tudo continua privado por sessão. ID de outra sessão responde 404.
 - A implementação fica na branch `feat/library-selection`. O `main` não é alterado.
 
@@ -28,24 +30,23 @@ Melhorar a Biblioteca para o usuário alternar entre grade e lista, selecionar u
 
 Mantém título, contagem, pesquisa, tipo, legendas e ordem. Acrescenta:
 
-- alternância Grade / Lista
-- botão Selecionar, que entra ou sai do modo de seleção
+- a barra da biblioteca: checkbox Selecionar todos à esquerda e alternância Grade / Lista à direita
 
 ### Grade
 
-Cards atuais: miniatura, duração, título, canal, formato e tamanho. Sem checkbox. No modo de seleção, o card selecionado recebe borda visível e `aria-pressed`.
+Cards atuais: miniatura, duração, título, canal, formato e tamanho. O card selecionado recebe borda e uma marca no canto da miniatura. Para teclado e leitores de tela, cada card é um checkbox e um botão Assistir (ou Ouvir, para áudio).
 
 ### Lista
 
 Uma linha por vídeo: checkbox, miniatura pequena, título, canal, formato, tamanho, duração e data de download.
 
-### Barra de seleção
+### Barra da biblioteca
 
-Aparece quando há pelo menos um item selecionado, nos modos grade e lista. Mostra de forma visível:
+Sempre visível, com altura fixa, e presa ao topo durante a rolagem. O checkbox à esquerda tem três estados: nada, parte ou tudo selecionado. Em telas estreitas, as ações viram ícones e a alternância Grade / Lista dá lugar a elas enquanto houver seleção. Com pelo menos um item selecionado, mostra de forma visível:
 
 - a quantidade de itens selecionados, por exemplo `2 selecionados` ou `1 selecionado`
 - o tamanho total dos arquivos selecionados, no mesmo formato do restante da aplicação (`MB`, `GB`)
-- Selecionar todos, Baixar, Remover e um controle para limpar a seleção
+- Baixar, Remover e um controle para limpar a seleção
 
 A quantidade e o tamanho total mudam imediatamente quando o usuário marca ou desmarca um item, ou quando usa Selecionar todos. O tamanho total soma o `filesize` de cada vídeo selecionado. Se algum item não tiver tamanho, ele entra na contagem e o total usa só os tamanhos conhecidos.
 
@@ -104,7 +105,7 @@ Backend:
 Frontend:
 
 - alternar Grade e Lista
-- no modo grade, Selecionar + clique no card marca a borda e não abre o player
+- nos dois modos, o clique no item seleciona e não abre o player; o botão de reprodução abre o player e mantém a seleção
 - no modo lista, o checkbox seleciona
 - Selecionar todos usa os IDs filtrados
 - a barra mostra a quantidade selecionada e o tamanho total, e atualiza ao marcar ou desmarcar
