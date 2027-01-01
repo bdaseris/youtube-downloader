@@ -12,6 +12,13 @@ app = FastAPI(
     docs_url=None,
     redoc_url=None,
     openapi_url='/api/openapi.json',
+    openapi_tags=[
+        {'name': 'Preview', 'description': 'Inspect a video before creating a download.'},
+        {'name': 'Jobs', 'description': 'Create, list, manage, and download session jobs.'},
+        {'name': 'Events', 'description': 'Live job updates for the current session.'},
+        {'name': 'Stats', 'description': 'Session usage and storage counters.'},
+        {'name': 'Health', 'description': 'Service readiness.'},
+    ],
 )
 app.include_router(router)
 
@@ -28,7 +35,7 @@ async def session_middleware(request: Request, call_next):
     return response
 
 
-@app.get('/api/health')
+@app.get('/api/health', tags=['Health'], summary='Check health')
 def health():
     with connect() as c:
         c.execute('SELECT 1')
