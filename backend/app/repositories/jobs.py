@@ -115,6 +115,31 @@ def list_jobs(limit, offset, session_id, sort='newest', **filters):
     return items, total
 
 
+def list_ids(session_id, sort='newest', **filters):
+    where, params = _filters(session_id, **filters)
+    with connect() as c:
+        rows = c.execute(
+            f'SELECT id, coalesce(filesize,0) AS filesize FROM downloads WHERE {where} ORDER BY {ORDER[sort]}',
+            params,
+        ).fetchall()
+    return [str(row['id']) for row in rows], sum(row['filesize'] for row in rows)
+
+
+def delete_done(ids, session_id):
+    keys = [str(key) for key in ids]
+    with connect() as c:
+        rows = c.execute(
+            """SELECT id FROM downloads
+               WHERE id = ANY(%s) AND session_id=%s AND status='done'
+               FOR UPDATE""",
+            (keys, session_id),
+        ).fetchall()
+        if len(rows) != len(set(keys)):
+            return None
+        c.execute('DELETE FROM downloads WHERE id = ANY(%s) AND session_id=%s', (keys, session_id))
+    return len(rows)
+
+
 def stats(session_id):
     with connect() as c:
         rows = c.execute(

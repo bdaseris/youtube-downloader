@@ -1,14 +1,16 @@
+import shutil
 from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from ..config import DOWNLOADS, SENDFILE
-from ..models import Format, PreviewRequest, Request as DownloadRequest, Sort, Status
+from ..models import Format, JobIds, PreviewRequest, Request as DownloadRequest, Sort, Status
 from ..repositories import jobs
 from ..services import events, metadata
+from ..services.archive import build_archive
 from ..services.downloader import subtitle_path
 from ..services.queue import notify
 from ..services.sessions import client_ip
@@ -67,6 +69,81 @@ def create(req: DownloadRequest, request: Request):
         raise HTTPException(507, str(e))
     notify()
     return {'id': key}
+
+
+@router.get('/jobs/ids')
+def job_ids(
+    request: Request,
+    q: str | None = Query(None, max_length=200),
+    status: Annotated[list[Status] | None, Query()] = None,
+    format: Annotated[list[Format] | None, Query()] = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+    subtitles: bool | None = None,
+    sort: Sort = 'newest',
+):
+    ids, total = jobs.list_ids(
+        request.state.session['id'], sort, q=q, status=status or ['done'], format=format,
+        since=since, until=until, subtitles=subtitles,
+    )
+    return {'ids': ids, 'bytes': total}
+
+
+@router.post('/jobs/delete')
+def delete_jobs(body: JobIds, request: Request):
+    if not body.ids:
+        raise HTTPException(400, 'Selecione pelo menos um vídeo.')
+    session_id = request.state.session['id']
+    found = [jobs.get(key, session_id) for key in body.ids]
+    if any(job is None or job['status'] != 'done' for job in found):
+        raise HTTPException(404, 'Arquivo não encontrado')
+    moved = []
+    try:
+        for key in body.ids:
+            source = DOWNLOADS / str(key)
+            target = DOWNLOADS / f'.trash-{key}'
+            if not source.is_dir():
+                raise HTTPException(404, 'Arquivo não encontrado')
+            source.rename(target)
+            moved.append((source, target))
+        deleted = jobs.delete_done(body.ids, session_id)
+        if deleted is None:
+            raise RuntimeError('missing')
+    except HTTPException:
+        for source, target in moved:
+            if target.exists() and not source.exists():
+                target.rename(source)
+        raise
+    except Exception:
+        for source, target in moved:
+            if target.exists() and not source.exists():
+                target.rename(source)
+        raise HTTPException(500, 'Não foi possível remover os vídeos.')
+    for _, target in moved:
+        shutil.rmtree(target, ignore_errors=True)
+    return {'deleted': deleted}
+
+
+@router.post('/jobs/archive')
+def archive_jobs(body: JobIds, request: Request, background: BackgroundTasks):
+    if not body.ids:
+        raise HTTPException(400, 'Selecione pelo menos um vídeo.')
+    ready = []
+    for key in body.ids:
+        job = jobs.get(key, request.state.session['id'])
+        if not job or job['status'] != 'done' or not job['filename']:
+            raise HTTPException(404, 'Arquivo não encontrado')
+        inside(key, job['filename'])
+        ready.append(job)
+    if len(ready) == 1:
+        path = inside(ready[0]['id'], ready[0]['filename'])
+        return send_file(path, path.name)
+    try:
+        path = build_archive(ready)
+    except OSError:
+        raise HTTPException(500, 'Não foi possível preparar o download.')
+    background.add_task(path.unlink, missing_ok=True)
+    return FileResponse(path, filename='biblioteca.zip', media_type='application/zip')
 
 
 @router.get('/jobs/{key}')

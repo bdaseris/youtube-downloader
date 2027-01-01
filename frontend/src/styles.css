@@ -123,6 +123,14 @@ main > section:first-child > .heading { margin-top: 0; }
 .title:hover .frame { outline: 2px solid var(--ion); }
 .title strong { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text); font-weight: 600; line-height: 1.3; margin-bottom: .2rem; }
 .title > span { display: block; font-size: .92rem; }
+.library-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; margin: 0 0 1.25rem; }
+.view-toggle { display: flex; gap: .4rem; }
+.rows { display: grid; gap: .35rem; }
+.row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .8rem; align-items: center; padding: .55rem 0; border-top: 1px solid var(--line); }
+.row-open { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: .8rem; align-items: center; }
+.row-open .frame { margin-bottom: 0; }
+.shelf .picked .frame, .row.picked { outline: 2px solid var(--ion); }
+.selection-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; margin: 0 0 1.25rem; padding: .75rem 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 
 .player { width: min(1080px, calc(100vw - 2rem)); max-width: none; max-height: calc(100dvh - 2rem); padding: 0; border: 1px solid var(--line); background: var(--plate); color: var(--text); }
 .player::backdrop { background: rgb(7 9 22 / .82); }

@@ -92,6 +92,41 @@ export async function list({ page, size, status, format, ...rest }: Query): Prom
   return { items, total: Number(response.headers.get('X-Total-Count') ?? items.length) };
 }
 
+export async function listIds(query: Omit<Query, 'page' | 'size'>): Promise<{ ids: string[]; bytes: number }> {
+  const params = new URLSearchParams();
+  query.status?.forEach((s) => params.append('status', s));
+  query.format?.forEach((f) => params.append('format', f));
+  Object.entries(query).forEach(([key, value]) => {
+    if (key === 'status' || key === 'format') return;
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  });
+  return send(`/api/jobs/ids?${params}`).then((r) => r.json());
+}
+
+export const removeJobs = (ids: string[]): Promise<{ deleted: number }> => post('/api/jobs/delete', { ids });
+
+export async function downloadSelection(ids: string[]) {
+  if (ids.length === 1) {
+    const link = document.createElement('a');
+    link.href = fileUrl(ids[0]);
+    link.download = '';
+    link.click();
+    return;
+  }
+  const response = await send('/api/jobs/archive', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  });
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'biblioteca.zip';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const detail = (id: string): Promise<Job> => send(`/api/jobs/${id}`).then((r) => r.json());
 export const stats = (): Promise<Stats> => send('/api/stats').then((r) => r.json());
 export const preview = (url: string, signal?: AbortSignal): Promise<Preview> => post('/api/preview', { url }, signal);

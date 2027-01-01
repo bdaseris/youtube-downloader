@@ -39,9 +39,36 @@ beforeEach(() => {
     if (url.pathname === '/api/jobs' && method === 'GET') {
       const status = url.searchParams.getAll('status');
       const items = jobs.filter((job) => !status.length || status.includes(job.status));
-      return json(items, { 'X-Total-Count': String(items.length) });
+      const limit = Number(url.searchParams.get('limit') ?? items.length);
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      return json(items.slice(offset, offset + limit), { 'X-Total-Count': String(items.length) });
     }
     if (/^\/api\/jobs\/\d+$/.test(url.pathname)) return json({ ...jobs[0], description: 'Texto da descrição' });
+    if (url.pathname === '/api/jobs/ids' && method === 'GET') {
+      const status = url.searchParams.getAll('status');
+      const format = url.searchParams.getAll('format');
+      const q = url.searchParams.get('q')?.trim().toLowerCase() ?? '';
+      const subtitles = url.searchParams.get('subtitles');
+      const items = jobs.filter((job) => {
+        if (status.length && !status.includes(job.status)) return false;
+        if (format.length && !format.includes(job.format)) return false;
+        if (subtitles === 'true' && job.subtitles.length === 0) return false;
+        if (subtitles === 'false' && job.subtitles.length > 0) return false;
+        if (q) {
+          const hay = [job.title, job.channel, job.filename, job.url].filter(Boolean).join(' ').toLowerCase();
+          if (!q.split(/\s+/).every((word) => hay.includes(word))) return false;
+        }
+        return true;
+      });
+      return json({ ids: items.map((job) => job.id), bytes: items.reduce((sum, job) => sum + (job.filesize ?? 0), 0) });
+    }
+    if (url.pathname === '/api/jobs/delete' && method === 'POST') {
+      const ids: string[] = JSON.parse(String(options.body)).ids;
+      jobs = jobs.filter((job) => !ids.includes(job.id));
+      return json({ deleted: ids.length });
+    }
+    if (url.pathname === '/api/jobs/archive' && method === 'POST')
+      return new Response('zip', { headers: { 'Content-Type': 'application/zip' } });
     return json({ id: '1' });
   });
 });
@@ -113,6 +140,18 @@ test('plays an item of the library with its details and subtitles', async () => 
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
+test('switches the library between grid and list', async () => {
+  location.hash = '#biblioteca';
+  const user = open();
+  expect(await screen.findByRole('button', { name: /Aurora/ })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Lista' }));
+  expect(screen.getByRole('button', { name: 'Lista' }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('checkbox', { name: /Selecionar Aurora/ })).toBeTruthy();
+  expect(localStorage.getItem('library-view')).toBe('list');
+  await user.click(screen.getByRole('button', { name: 'Grade' }));
+  expect(screen.queryByRole('checkbox', { name: /Selecionar Aurora/ })).toBeNull();
+});
+
 test('sends cookies with API calls', async () => {
   open();
   await screen.findByText(/guardados/);
@@ -135,6 +174,176 @@ test('opens the event stream only after the session cookie exists', async () => 
   release();
   await screen.findByText(/guardados/);
   expect(FakeEventSource.last.url).toBe('/api/events');
+});
+
+test('selects library items and shows count and total size', async () => {
+  location.hash = '#biblioteca';
+  jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  expect(screen.getByRole('button', { name: /Aurora/ }).getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+  expect(screen.getByText('4,6 MB')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await user.click(screen.getByRole('button', { name: /Cometa/ }));
+  expect(screen.getByText('2 selecionados')).toBeTruthy();
+  expect(screen.getByText('5,6 MB')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+  expect(screen.getByText('1 MB')).toBeTruthy();
+});
+
+test('list checkbox selects without opening the player', async () => {
+  location.hash = '#biblioteca';
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.click(screen.getByRole('button', { name: 'Lista' }));
+  await user.click(screen.getByRole('checkbox', { name: /Selecionar Aurora/ }));
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+  expect(within(screen.getByText('1 selecionado').closest('.selection-bar')!).getByText('4,6 MB')).toBeTruthy();
+  expect(screen.queryByRole('dialog')).toBeNull();
+});
+
+test('select all uses filtered ids and download asks for a zip', async () => {
+  location.hash = '#biblioteca';
+  jobs = [
+    base,
+    { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 },
+    { ...base, id: '3', title: 'Rádio', format: 'mp3', filesize: 500_000 },
+  ];
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.type(screen.getByLabelText('Pesquisar'), 'Canal');
+  await user.selectOptions(screen.getByLabelText('Tipo'), 'Vídeo');
+  await user.selectOptions(screen.getByLabelText('Legendas'), 'Só com legenda');
+  await waitFor(() => {
+    expect(requests.some((r) => r.url.pathname === '/api/jobs' && r.url.searchParams.get('q') === 'Canal')).toBe(true);
+  });
+  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await waitFor(() => {
+    const ids = last('/api/jobs/ids');
+    expect(ids.url.searchParams.get('q')).toBe('Canal');
+    expect(ids.url.searchParams.getAll('status')).toEqual(['done']);
+    expect(ids.url.searchParams.getAll('format')).toEqual(['mp4', 'webm']);
+    expect(ids.url.searchParams.get('subtitles')).toBe('true');
+    expect(ids.url.searchParams.get('sort')).toBe('newest');
+  });
+  expect(screen.getByText('2 selecionados')).toBeTruthy();
+  expect(screen.getByText('5,6 MB')).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Baixar' }));
+  await waitFor(() => {
+    expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/archive')).toBe(true);
+  });
+  await user.selectOptions(screen.getByLabelText('Ordem'), 'Título');
+  expect(screen.queryByText('2 selecionados')).toBeNull();
+});
+
+test('downloads a single selected file', async () => {
+  location.hash = '#biblioteca';
+  const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+  await user.click(screen.getByRole('button', { name: /Aurora/ }));
+  await user.click(screen.getByRole('button', { name: 'Baixar' }));
+  expect(click).toHaveBeenCalled();
+  expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/archive')).toBe(false);
+  click.mockRestore();
+});
+
+test('asks before removing the selection', async () => {
+  location.hash = '#biblioteca';
+  const user = open();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    await screen.findByRole('button', { name: /Aurora/ });
+    await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+    await user.click(screen.getByRole('button', { name: /Aurora/ }));
+    await user.click(screen.getByRole('button', { name: 'Remover' }));
+    expect(window.confirm).toHaveBeenCalledWith('Remover 1 vídeo (4,6 MB)? Essa ação não tem volta.');
+    await waitFor(() => {
+      expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/delete')).toBe(true);
+    });
+    expect(await screen.findByText('A biblioteca está vazia')).toBeTruthy();
+  } finally {
+    confirm.mockRestore();
+  }
+});
+
+test('select all uses the live search instead of the previous query', async () => {
+  location.hash = '#biblioteca';
+  jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+  await user.click(screen.getByLabelText('Pesquisar'));
+  await user.paste('Cometa');
+  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await waitFor(() => {
+    expect(last('/api/jobs/ids').url.searchParams.get('q')).toBe('Cometa');
+  });
+  expect(screen.getByText('1 selecionado')).toBeTruthy();
+  expect(screen.queryByText('2 selecionados')).toBeNull();
+});
+
+test('drops a late select-all after the filter changes', async () => {
+  location.hash = '#biblioteca';
+  jobs = [base, { ...base, id: '2', title: 'Cometa', filesize: 1_000_000 }];
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const inner = globalThis.fetch;
+  vi.stubGlobal('fetch', async (path: string, options: RequestInit = {}) => {
+    const url = new URL(path, 'http://localhost');
+    if (url.pathname === '/api/jobs/ids') await gate;
+    return inner(path, options);
+  });
+  const user = open();
+  await screen.findByRole('button', { name: /Aurora/ });
+  await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+  await user.click(screen.getByRole('button', { name: 'Selecionar todos' }));
+  await user.selectOptions(screen.getByLabelText('Ordem'), 'Título');
+  expect(screen.queryByText(/selecionado/)).toBeNull();
+  release();
+  await waitFor(() => {
+    expect(requests.some((r) => r.url.pathname === '/api/jobs/ids')).toBe(true);
+  });
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryByText(/selecionado/)).toBeNull();
+});
+
+test('returns to the previous page after deleting the last items on a later page', async () => {
+  location.hash = '#biblioteca';
+  jobs = Array.from({ length: 25 }, (_, index) => ({
+    ...base,
+    id: String(index + 1),
+    title: `Item ${index + 1}`,
+    filesize: 1_000_000,
+  }));
+  const user = open();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  try {
+    expect(await screen.findByRole('button', { name: /Item 1(?!\d)/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Próxima' }));
+    expect(await screen.findByRole('button', { name: /Item 25/ })).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Selecionar' }));
+    await user.click(screen.getByRole('button', { name: /Item 25/ }));
+    await user.click(screen.getByRole('button', { name: 'Remover' }));
+    await waitFor(() => {
+      expect(requests.some((r) => r.method === 'POST' && r.url.pathname === '/api/jobs/delete')).toBe(true);
+    });
+    expect(await screen.findByRole('button', { name: /Item 1(?!\d)/ })).toBeTruthy();
+    expect(screen.queryByText('A biblioteca está vazia')).toBeNull();
+    expect(screen.getByText('24 itens')).toBeTruthy();
+  } finally {
+    confirm.mockRestore();
+  }
 });
 
 test('shows remaining downloads and blocks when storage is full', async () => {
