@@ -1,5 +1,5 @@
 {
-  "name": "youtube-downloader",
+  "name": "vyora-ytd",
   "private": true,
   "type": "module",
   "scripts": {

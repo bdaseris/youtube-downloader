@@ -18,7 +18,7 @@ from ..services.sessions import client_ip
 router = APIRouter(prefix='/api')
 
 
-@router.post('/preview')
+@router.post('/preview', tags=['Preview'], summary='Preview video')
 def preview(req: PreviewRequest):
     try:
         return metadata.preview(req.url)
@@ -28,18 +28,18 @@ def preview(req: PreviewRequest):
         raise HTTPException(502, str(e))
 
 
-@router.get('/events')
+@router.get('/events', tags=['Events'], summary='Stream live events')
 async def live_events(request: Request):
     return StreamingResponse(events.stream(request.state.session['id']), media_type='text/event-stream',
                              headers={'Cache-Control': 'no-cache', 'X-Accel-Buffering': 'no'})
 
 
-@router.get('/stats')
+@router.get('/stats', tags=['Stats'], summary='Get session stats')
 def stats(request: Request):
     return jobs.stats(request.state.session['id'])
 
 
-@router.get('/jobs')
+@router.get('/jobs', tags=['Jobs'], summary='List jobs')
 def listing(
     request: Request,
     response: Response,
@@ -59,7 +59,7 @@ def listing(
     return items
 
 
-@router.post('/jobs', status_code=202)
+@router.post('/jobs', status_code=202, tags=['Jobs'], summary='Create job')
 def create(req: DownloadRequest, request: Request):
     try:
         key = jobs.create(req, metadata.cached(req.url), request.state.session['id'], client_ip(request))
@@ -71,7 +71,7 @@ def create(req: DownloadRequest, request: Request):
     return {'id': key}
 
 
-@router.get('/jobs/ids')
+@router.get('/jobs/ids', tags=['Jobs'], summary='List job ids')
 def job_ids(
     request: Request,
     q: str | None = Query(None, max_length=200),
@@ -89,7 +89,7 @@ def job_ids(
     return {'ids': ids, 'bytes': total}
 
 
-@router.post('/jobs/delete')
+@router.post('/jobs/delete', tags=['Jobs'], summary='Delete jobs')
 def delete_jobs(body: JobIds, request: Request):
     if not body.ids:
         raise HTTPException(400, 'Selecione pelo menos um vídeo.')
@@ -124,7 +124,7 @@ def delete_jobs(body: JobIds, request: Request):
     return {'deleted': deleted}
 
 
-@router.post('/jobs/archive')
+@router.post('/jobs/archive', tags=['Jobs'], summary='Download jobs archive')
 def archive_jobs(body: JobIds, request: Request, background: BackgroundTasks):
     if not body.ids:
         raise HTTPException(400, 'Selecione pelo menos um vídeo.')
@@ -146,7 +146,7 @@ def archive_jobs(body: JobIds, request: Request, background: BackgroundTasks):
     return FileResponse(path, filename='biblioteca.zip', media_type='application/zip')
 
 
-@router.get('/jobs/{key}')
+@router.get('/jobs/{key}', tags=['Jobs'], summary='Get job')
 def detail(key: UUID, request: Request):
     job = jobs.get(key, request.state.session['id'])
     if not job:
@@ -154,7 +154,7 @@ def detail(key: UUID, request: Request):
     return job
 
 
-@router.post('/jobs/{key}/retry', status_code=202)
+@router.post('/jobs/{key}/retry', status_code=202, tags=['Jobs'], summary='Retry job')
 def retry(key: UUID, request: Request):
     session_id = request.state.session['id']
     if not jobs.get(key, session_id):
@@ -169,7 +169,7 @@ def retry(key: UUID, request: Request):
     return {'id': key}
 
 
-@router.post('/jobs/{key}/cancel', status_code=202)
+@router.post('/jobs/{key}/cancel', status_code=202, tags=['Jobs'], summary='Cancel job')
 def cancel(key: UUID, request: Request):
     session_id = request.state.session['id']
     if not jobs.get(key, session_id):
@@ -209,26 +209,26 @@ def send_file(path, filename, inline=False, media_type=None, cache=None):
                         media_type=media_type, headers=headers)
 
 
-@router.get('/jobs/{key}/file')
+@router.get('/jobs/{key}/file', tags=['Jobs'], summary='Download job file')
 def file(key: UUID, request: Request):
     path = inside(key, done_job(key, request)['filename'])
     return send_file(path, path.name)
 
 
-@router.get('/jobs/{key}/stream')
+@router.get('/jobs/{key}/stream', tags=['Jobs'], summary='Stream job file')
 def stream(key: UUID, request: Request):
     path = inside(key, done_job(key, request)['filename'])
     return send_file(path, path.name, inline=True)
 
 
-@router.get('/jobs/{key}/thumbnail')
+@router.get('/jobs/{key}/thumbnail', tags=['Jobs'], summary='Get job thumbnail')
 def thumbnail(key: UUID, request: Request):
     done_job(key, request)
     path = inside(key, 'thumbnail.jpg')
     return send_file(path, path.name, cache='private, max-age=86400')
 
 
-@router.get('/jobs/{key}/subtitles/{language}')
+@router.get('/jobs/{key}/subtitles/{language}', tags=['Jobs'], summary='Get job subtitle')
 def subtitle(key: UUID, language: str, request: Request):
     job = done_job(key, request)
     if language not in job['subtitles']:

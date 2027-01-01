@@ -130,3 +130,64 @@ def test_sendfile_sets_accel_redirect(client, make_job, folder, monkeypatch):
     assert response.headers['x-accel-redirect'] == f'/internal-downloads/{key}/video.mp4'
     assert response.headers['content-disposition'].startswith('attachment')
 
+
+def test_api_title_is_vyora_ytd():
+    from app.main import app
+    assert app.title == 'Vyora YTD API'
+
+
+def test_scalar_docs_are_served_under_api(client):
+    docs = client.get('/api/docs')
+    assert docs.status_code == 200
+    assert 'text/html' in docs.headers['content-type']
+    assert 'scalar' in docs.text.lower()
+    assert 'swagger-ui' not in docs.text.lower()
+
+    schema = client.get('/api/openapi.json')
+    assert schema.status_code == 200
+    assert schema.json()['info']['title'] == 'Vyora YTD API'
+
+    old_docs = client.get('/docs', follow_redirects=False)
+    assert old_docs.status_code in {307, 308}
+    assert old_docs.headers['location'] == '/api/docs'
+
+    old_schema = client.get('/openapi.json', follow_redirects=False)
+    assert old_schema.status_code in {307, 308}
+    assert old_schema.headers['location'] == '/api/openapi.json'
+
+    assert client.get('/redoc').status_code == 404
+
+
+def test_openapi_groups_routes_by_resource(client):
+    schema = client.get('/api/openapi.json').json()
+    expected = {
+        ('/api/preview', 'post'): ('Preview', 'Preview video'),
+        ('/api/events', 'get'): ('Events', 'Stream live events'),
+        ('/api/stats', 'get'): ('Stats', 'Get session stats'),
+        ('/api/jobs', 'get'): ('Jobs', 'List jobs'),
+        ('/api/jobs', 'post'): ('Jobs', 'Create job'),
+        ('/api/jobs/ids', 'get'): ('Jobs', 'List job ids'),
+        ('/api/jobs/delete', 'post'): ('Jobs', 'Delete jobs'),
+        ('/api/jobs/archive', 'post'): ('Jobs', 'Download jobs archive'),
+        ('/api/jobs/{key}', 'get'): ('Jobs', 'Get job'),
+        ('/api/jobs/{key}/retry', 'post'): ('Jobs', 'Retry job'),
+        ('/api/jobs/{key}/cancel', 'post'): ('Jobs', 'Cancel job'),
+        ('/api/jobs/{key}/file', 'get'): ('Jobs', 'Download job file'),
+        ('/api/jobs/{key}/stream', 'get'): ('Jobs', 'Stream job file'),
+        ('/api/jobs/{key}/thumbnail', 'get'): ('Jobs', 'Get job thumbnail'),
+        ('/api/jobs/{key}/subtitles/{language}', 'get'): ('Jobs', 'Get job subtitle'),
+        ('/api/health', 'get'): ('Health', 'Check health'),
+    }
+    for (path, method), (tag, summary) in expected.items():
+        operation = schema['paths'][path][method]
+        assert operation['tags'] == [tag]
+        assert operation['summary'] == summary
+    job_ops = [
+        (path, method)
+        for path, methods in schema['paths'].items()
+        if path.startswith('/api/jobs')
+        for method in methods
+    ]
+    assert job_ops
+    assert all(schema['paths'][path][method]['tags'] == ['Jobs'] for path, method in job_ops)
+

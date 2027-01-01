@@ -1,5 +1,7 @@
 x-backend: &backend
-  build: ./backend
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
   environment:
     DATABASE_URL: postgresql://vault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/vault
     REDIS_URL: redis://redis:6379/0
@@ -21,7 +23,9 @@ x-backend: &backend
   restart: unless-stopped
 services:
   web:
-    build: ./frontend
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
     ports: ["127.0.0.1:8080:80"]
     depends_on: [api]
     volumes:
@@ -35,7 +39,9 @@ services:
     command: [python, -m, app.worker]
     stop_grace_period: 30s
   migrate:
-    build: ./backend
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql://vault:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/vault
     command: [python, -m, app.migrate]
