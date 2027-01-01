@@ -19,5 +19,6 @@ HTMLDialogElement.prototype.close = function () { this.open = false; };
 afterEach(() => {
   cleanup();
   location.hash = '';
+  localStorage.clear();
   FakeEventSource.last = undefined as unknown as FakeEventSource;
 });

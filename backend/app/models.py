@@ -1,6 +1,7 @@
 import re
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlsplit
+from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, Field, field_validator
 
@@ -42,6 +43,10 @@ Sort = Literal['newest', 'oldest', 'title', 'largest', 'longest']
 
 class PreviewRequest(BaseModel):
     url: Url
+
+
+class JobIds(BaseModel):
+    ids: list[UUID]
 
 
 class Request(BaseModel):
